@@ -98,11 +98,31 @@
       color: #475569;
       line-height: 1.8;
     }
+    /* Phase 3: 미리보기 및 최고 점수 */
+    .preview { display: block; width: 100%; height: auto; background: #0f172a; border-radius: 4px; }
+    .side-panel { gap: 8px; }
+    .side-panel .panel-box { padding: 8px 12px; }
+    .phase3-panel { width: 150px; display: flex; flex-direction: column; gap: 12px; }
   </style>
 </head>
 <body>
 
 <div class="game-container">
+
+  <div class="phase3-panel">
+    <div class="panel-box">
+      <h3>홀드 (C)</h3>
+      <canvas class="preview" id="holdCanvas" width="120" height="80"></canvas>
+    </div>
+    <div class="panel-box">
+      <h3>다음 블록</h3>
+      <canvas class="preview" id="nextCanvas" width="120" height="80"></canvas>
+    </div>
+    <div class="panel-box">
+      <h3>최고 점수</h3>
+      <div class="value" id="highScoreDisplay">0</div>
+    </div>
+  </div>
 
   <!-- 메인 캔버스 -->
   <div class="canvas-wrapper">
@@ -132,6 +152,8 @@
       ← → 이동<br>
       ↑ 회전<br>
       ↓ 빠르게<br>
+      Space 하드 드롭<br>
+      C 홀드<br>
     </div>
   </div>
 
@@ -195,6 +217,17 @@ let linesCleared = 0;
 let gameOver     = false;
 let lastTime     = 0;
 let dropInterval = 1000;        // ms — 자동 하강 간격 (레벨에 따라 줄어듦)
+
+// Phase 3 상태 변수
+let lastFrameTimestamp = -1;
+let nextType = null;
+let heldType = null;
+let activeType = null;
+let holdUsed = false;
+let highScore = 0;
+try {
+  highScore = Math.max(0, Number(localStorage.getItem('tetrisHighScore')) || 0);
+} catch (e) { /* 저장소 접근 불가 시 현재 세션만 유지 */ }
 
 // ============================================================
 //  ■ 단일 블록 그리기 헬퍼 — 이미 완성되어 있습니다
@@ -260,6 +293,12 @@ function createPiece() {
     x: Math.floor((COLS - shape[0].length) / 2),
     y: 0
   };
+  // 미리보기 블록을 실제 다음 블록으로 사용
+  activeType = nextType === null ? type : nextType;
+  currentPiece = makePiece(activeType);
+  nextType = randomType();
+  holdUsed = false;
+  drawPreviews();
 
 }
 
@@ -429,6 +468,9 @@ function draw() {
     }
   }
 
+  // 현재 블록이 착지할 위치를 반투명으로 표시
+  if (currentPiece && !gameOver) drawGhost();
+
   // TODO ③: currentPiece 그리기
   //   currentPiece.shape 의 값이 1인 칸을
   //   drawBlock(currentPiece.x + col, currentPiece.y + row, currentPiece.color) 로 그리기
@@ -460,6 +502,17 @@ document.addEventListener('keydown', (e) => {
   if (!currentPiece) return;
 
   switch (e.key) {
+    case ' ':
+      e.preventDefault();
+      if (!e.repeat) hardDrop();
+      break;
+
+    case 'c':
+    case 'C':
+      e.preventDefault();
+      if (!e.repeat) holdPiece();
+      break;
+
     case 'ArrowLeft':
       // TODO: 왼쪽 이동
       e.preventDefault();
@@ -524,6 +577,8 @@ function gameLoop(timestamp) {
   if (gameOver) return;
 
   // TODO: 여기에 구현하세요
+  if (timestamp === lastFrameTimestamp) return;
+  lastFrameTimestamp = timestamp;
   const deltaTime = timestamp - lastTime;
   if (deltaTime > dropInterval) {
     if (!isCollision(currentPiece, 0, 1)) {
@@ -549,6 +604,12 @@ function gameLoop(timestamp) {
 //  ■ UI 업데이트 헬퍼 — 이미 완성되어 있습니다
 // ============================================================
 function updateUI() {
+  // 최고 점수 갱신 및 브라우저 저장
+  if (score > highScore) {
+    highScore = score;
+    try { localStorage.setItem('tetrisHighScore', String(highScore)); } catch (e) {}
+  }
+  document.getElementById('highScoreDisplay').textContent = highScore;
   document.getElementById('scoreDisplay').textContent = score;
   document.getElementById('levelDisplay').textContent = level;
   document.getElementById('linesDisplay').textContent = linesCleared;
@@ -558,6 +619,10 @@ function updateUI() {
 //  ■ 게임 시작 / 재시작 — 이미 완성되어 있습니다
 // ============================================================
 function startGame() {
+  nextType = null;
+  heldType = null;
+  activeType = null;
+  holdUsed = false;
   initBoard();
   score        = 0;
   level        = 1;
@@ -579,6 +644,94 @@ document.getElementById('restartBtn').addEventListener('click', startGame);
 // 아래 함수를 호출해서 오버레이를 표시하세요:
 function showGameOver() {
   document.getElementById('overlay').classList.add('show');
+}
+
+// ============================================================
+// Phase 3: 추가 기능
+// ============================================================
+function randomType() {
+  return PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)];
+}
+
+function makePiece(type) {
+  const shape = SHAPES[type];
+  return { shape, color: COLORS[type], x: Math.floor((COLS - shape[0].length) / 2), y: 0 };
+}
+
+function drawPreview(id, type) {
+  const preview = document.getElementById(id);
+  const pctx = preview.getContext('2d');
+  pctx.clearRect(0, 0, preview.width, preview.height);
+  if (!type) return;
+  const shape = SHAPES[type];
+  const size = 20;
+  const ox = (preview.width - shape[0].length * size) / 2;
+  const oy = (preview.height - shape.length * size) / 2;
+  pctx.fillStyle = COLORS[type];
+  for (let r = 0; r < shape.length; r++) {
+    for (let c = 0; c < shape[r].length; c++) {
+      if (shape[r][c]) pctx.fillRect(ox + c * size, oy + r * size, size - 1, size - 1);
+    }
+  }
+}
+
+function drawPreviews() {
+  drawPreview('nextCanvas', nextType);
+  drawPreview('holdCanvas', heldType);
+}
+
+function holdPiece() {
+  if (holdUsed) return;
+  const previous = heldType;
+  heldType = activeType;
+  if (previous === null) {
+    createPiece();
+  } else {
+    activeType = previous;
+    currentPiece = makePiece(activeType);
+  }
+  holdUsed = true;
+  lastTime = performance.now();
+  drawPreviews();
+  if (isCollision(currentPiece, 0, 0)) {
+    gameOver = true;
+    showGameOver();
+  }
+}
+
+function landingDistance() {
+  let distance = 0;
+  while (!isCollision(currentPiece, 0, distance + 1)) distance++;
+  return distance;
+}
+
+function hardDrop() {
+  const distance = landingDistance();
+  currentPiece.y += distance;
+  score += distance * 2;
+  placePiece();
+  clearLines();
+  createPiece();
+  lastTime = performance.now();
+  if (isCollision(currentPiece, 0, 0)) {
+    gameOver = true;
+    showGameOver();
+  }
+}
+
+function drawGhost() {
+  const distance = landingDistance();
+  if (!distance) return;
+  ctx.save();
+  ctx.globalAlpha = 0.25;
+  for (let r = 0; r < currentPiece.shape.length; r++) {
+    for (let c = 0; c < currentPiece.shape[r].length; c++) {
+      if (currentPiece.shape[r][c]) {
+        drawBlock(currentPiece.x + c, currentPiece.y + r + distance, currentPiece.color);
+      }
+    }
+  }
+  ctx.restore();
 }
 
 // 게임 시작!
